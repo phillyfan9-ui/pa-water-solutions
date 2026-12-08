@@ -66,6 +66,7 @@ const SCHED = require('./scheduler');
 const SCORE = require('./score');
 const INTAKE = require('./intake');
 const RECS = require('./recommend');
+const PLACES = require('./places');
 const CONFIRM_FILE = PATHS.CONFIRM_FILE;
 
 // User-confirmed water source by address (one record per matched address; latest answer wins).
@@ -349,6 +350,14 @@ const server = http.createServer(async (req, res) => {
       const address = (url.searchParams.get('address') || '').trim();
       if (address.length < 5) return send(res, 400, { status: 'error', message: 'Please enter a full street address.' });
       return send(res, 200, await lookup(address));
+    }
+    if (url.pathname === '/api/autocomplete') {
+      try { return send(res, 200, await PLACES.autocomplete(url.searchParams.get('q'), url.searchParams.get('session'))); }
+      catch (e) { console.error('autocomplete:', e.message); return send(res, 200, { suggestions: [] }); }
+    }
+    if (url.pathname === '/api/place') {
+      try { return send(res, 200, await PLACES.details(url.searchParams.get('id'), url.searchParams.get('session'))); }
+      catch (e) { console.error('place details:', e.message); return send(res, 200, { address: null }); }
     }
     if (url.pathname === '/api/config') return send(res, 200, CONFIG);
     if (url.pathname === '/api/solutions') return send(res, 200, RECS.CAT);
