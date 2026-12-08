@@ -38,8 +38,9 @@
         <p class="lead">Enter your address to see whether your home is on public water or a private well, and what that means for the water coming out of your tap.</p>
         <form id="lookup-form" class="lookup" autocomplete="on">
           <label for="address" class="sr-only">Street address</label>
-          <input id="address" name="address" type="text" placeholder="e.g. 123 Main St, Harrisburg, PA 17101" autocomplete="street-address" required>
+          <div class="ac-wrap"><input id="address" name="address" type="text" placeholder="e.g. 123 Main St, Harrisburg, PA 17101" autocomplete="off" required role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="ac-list"></div>
           <button type="submit" class="btn btn-primary">Check my water</button>
+          <ul id="ac-list" class="ac-list" role="listbox" hidden></ul>
         </form>
         <p class="hint">Tip: include the city and ZIP code for the best match.</p>
         <p id="lookup-error" class="error" role="alert" hidden></p>
