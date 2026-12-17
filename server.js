@@ -334,6 +334,35 @@ function send(res, code, body, type = 'application/json') {
 
 const SECURITY_HEADERS = { 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'strict-origin-when-cross-origin' };
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' };
+const PLACES_RATE = new Map();
+function clientIp(req) {
+const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+return xff || req.socket?.remoteAddress || 'unknown';
+}
+function allowPlacesRequest(req, bucket, limit, windowMs = 60000) {
+const now = Date.now();
+const key = `${bucket}:${clientIp(req)}`;
+if (PLACES_RATE.size > 500) {
+for (const [k, ts] of PLACES_RATE) {
+const fresh = ts.filter(t => now - t < windowMs);
+if (fresh.length) PLACES_RATE.set(k, fresh); else PLACES_RATE.delete(k);
+}
+}
+const recent = (PLACES_RATE.get(key) || []).filter(t => now - t < windowMs);
+if (recent.length >= limit) { PLACES_RATE.set(key, recent); return false; }
+recent.push(now);
+PLACES_RATE.set(key, recent);
+return true;
+}
+function isSameOrigin(req) {
+const src = req.headers.origin || req.headers.referer;
+if (!src) return true;
+try {
+return new URL(src).host.toLowerCase() === String(req.headers.host || '').toLowerCase();
+} catch {
+return false;
+}
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
@@ -352,10 +381,14 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, await lookup(address));
     }
     if (url.pathname === '/api/autocomplete') {
+    if (!isSameOrigin(req)) return send(res, 403, { suggestions: [] });
+if (!allowPlacesRequest(req, 'ac', 40)) return send(res, 429, { suggestions: [] });
       try { return send(res, 200, await PLACES.autocomplete(url.searchParams.get('q'), url.searchParams.get('session'))); }
       catch (e) { console.error('autocomplete:', e.message); return send(res, 200, { suggestions: [] }); }
     }
     if (url.pathname === '/api/place') {
+    if (!isSameOrigin(req)) return send(res, 403, { address: null });
+      if (!allowPlacesRequest(req, 'place', 15)) return send(res, 429, { address: null });
       try { return send(res, 200, await PLACES.details(url.searchParams.get('id'), url.searchParams.get('session'))); }
       catch (e) { console.error('place details:', e.message); return send(res, 200, { address: null }); }
     }
