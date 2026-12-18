@@ -56,6 +56,92 @@ function mountLeadForms(root, context = {}) {
   });
 }
 
+// ---------- Address autocomplete (Google Places via our /api/autocomplete proxy) ----------
+function attachAutocomplete(input, form) {
+  const list = document.getElementById('ac-list');
+  if (!list) return;
+const submitBtn = form.querySelector('button[type=submit]');
+  const origBtnText = submitBtn ? submitBtn.textContent : '';
+  const newSession = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2)).replace(/[^A-Za-z0-9-]/g, '');
+  let session = newSession(), items = [], active = -1, timer = null, seq = 0, picking = false;
+  const close = () => { list.hidden = true; list.replaceChildren(); items = []; active = -1; input.setAttribute('aria-expanded', 'false'); };
+  const highlight = i => {
+    active = i;
+    list.querySelectorAll('li[role=option]').forEach((li, j) => { li.classList.toggle('active', j === i); li.setAttribute('aria-selected', j === i); });
+    if (i >= 0) input.setAttribute('aria-activedescendant', 'ac-opt-' + i); else input.removeAttribute('aria-activedescendant');
+  };
+ const fetchSuggestions = q => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const my = ++seq;
+      try {
+        const d = await fetch('/api/autocomplete?q=' + encodeURIComponent(q) + '&session=' + session).then(r => r.json());
+        if (my !== seq || picking || document.activeElement !== input) return;
+        items = d.suggestions || []; render();
+      } catch { close(); }
+    }, 250);
+  };
+  const pick = async i => {
+    if (picking) return;
+    const s = items[i]; if (!s) return;
+    picking = true;
+    clearTimeout(timer); ++seq;
+    close();
+    input.value = s.text;
+    input.readOnly = true;
+    input.setAttribute('aria-busy', 'true');
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Checking…'; }
+    try {
+      const d = await fetch('/api/place?id=' + encodeURIComponent(s.placeId) + '&session=' + session).then(r => r.json());
+      if (d.address) input.value = d.address;
+    } catch {}
+    finally {
+      session = newSession();
+    picking = false;
+      input.readOnly = false;
+      input.removeAttribute('aria-busy');
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = origBtnText; }
+    }
+    form.requestSubmit ? form.requestSubmit() : form.dispatchEvent(new Event('submit', { cancelable: true }));
+  };
+  const render = () => {
+    list.replaceChildren();
+    if (!items.length) return close();
+    items.forEach((s, i) => {
+      const li = document.createElement('li');
+      li.id = 'ac-opt-' + i; li.setAttribute('role', 'option');
+      li.innerHTML = `<span class="ac-main">${esc(s.main || s.text)}</span>${s.secondary ? `<span class="ac-sec">${esc(s.secondary)}</span>` : ''}`;
+      li.addEventListener('mousedown', e => e.preventDefault()); // keep focus in the input
+      li.addEventListener('click', () => pick(i));
+      list.appendChild(li);
+    });
+    const credit = document.createElement('li'); credit.className = 'ac-credit'; credit.setAttribute('aria-hidden', 'true'); credit.textContent = 'Powered by Google';
+    list.appendChild(credit);
+    list.hidden = false; input.setAttribute('aria-expanded', 'true'); highlight(-1);
+  };
+  input.addEventListener('input', () => {
+    if (picking) return;
+    clearTimeout(timer);
+    const q = input.value.trim();
+    if (!q) { session = newSession(); return close(); }
+    if (q.length < 3) return close();
+   fetchSuggestions(q);
+  });
+ input.addEventListener('focus', () => {
+    if (picking) return;
+    const q = input.value.trim();
+    if (q.length >= 3 && list.hidden) fetchSuggestions(q);
+  });
+  input.addEventListener('keydown', e => {
+    if (picking || list.hidden || !items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); highlight((active + 1) % items.length); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); highlight(active <= 0 ? items.length - 1 : active - 1); }
+    else if (e.key === 'Enter' && active >= 0) { e.preventDefault(); pick(active); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(); }
+  });
+  input.addEventListener('blur', () => setTimeout(close, 150));
+}
+
 // ---------- Screens ----------
 function renderLanding() {
   app.replaceChildren(tpl('tpl-landing'));
@@ -64,11 +150,13 @@ function renderLanding() {
   const last = sessionStorage.getItem('lastAddress'); if (last) input.value = last;
   form.addEventListener('submit', e => {
     e.preventDefault();
+   if (input.getAttribute('aria-busy') === 'true') return;
     const a = input.value.trim();
     const err = document.getElementById('lookup-error');
     if (a.length < 8 || !/\d/.test(a)) { err.textContent = 'Please enter a full street address, including the house number.'; err.hidden = false; return; }
     location.hash = '#/result?address=' + encodeURIComponent(a);
   });
+  attachAutocomplete(input, form);
   input.focus({ preventScroll: true });
 }
 
