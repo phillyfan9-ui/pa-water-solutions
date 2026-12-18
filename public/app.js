@@ -195,6 +195,22 @@ async function renderResult(address, source) {
   return renderNotFound(data, address);
 }
 
+function waterTestBoxHTML(includeUploadCta = true) {
+  return `<section class="water-test-box card">
+  <h3>Order a water test &amp; send us the results</h3>
+  <p class="muted">We don't sell or run lab tests so results stay independent.</p>
+  <ul class="water-test-list">
+    <li><strong>Quick at-home test strips (under ~$20):</strong> Fine for quick screening of hardness, pH, and chlorine only—not lead, bacteria, or PFAS.</li>
+    <li><strong>Penn State AASL Lab Kits (local, accredited):</strong> <a href="https://agsci.psu.edu/aasl/water-testing/drinking-water-testing" target="_blank" rel="noopener">Order from Penn State AASL</a> — Standard $60, Aesthetics/Corrosivity + Lead $125, Extensive $220.</li>
+    <li><strong>Tap Score PFAS / Comprehensive Kits:</strong> <a href="https://mytapscore.com/collections/pfas-tests-for-drinking-water" target="_blank" rel="noopener">Order from Tap Score</a> — EPA 537.1 PFAS $335, Advanced City + PFAS $399.</li>
+    <li><strong>Accredited Lab Directories:</strong> <a href="https://www.pa.gov/agencies/dep/residents/my-water/private-wells/water-testing" target="_blank" rel="noopener">PA DEP Accredited Lab Directory</a> · <a href="https://extension.psu.edu/faq-pfas-testing-services-and-laboratories-directory" target="_blank" rel="noopener">Penn State PFAS Lab List</a></li>
+  </ul>
+  ${includeUploadCta
+    ? '<p style="margin:1rem 0 0"><a class="btn btn-primary" href="#/upload">Upload your results</a> <span class="small muted">Free plain-English analysis</span></p>'
+    : '<p class="small muted" style="margin:.75rem 0 0">Already have a lab PDF or photo? Upload it above for a free plain-English analysis.</p>'}
+</section>`;
+}
+
 function renderViolations(c) {
   if (!c) return '<p class="muted">We couldn\'t load the compliance record right now. Use the EPA report link below.</p>';
   const groups = {};
@@ -313,9 +329,46 @@ function wellGauges(d) {
 }
 
 function renderReport(d, address) {
+  const setSource = src => {
+    const it = getIntake(address) || {};
+    setIntake(address, { ...it, source: src });
+    fetch('/api/intake', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address, intake: { ...it, source: src } }) }).catch(() => {});
+    const h = '#/result?address=' + encodeURIComponent(address);
+    if (location.hash === h) route(); else location.hash = h;
+  };
+  const det = d.detection || { confidence: 'confident', guess: d.detected, reasons: [] };
+  const sysName = titleCase(d.system?.name || det.systemName || '');
+  const unsure = !!d.unsure;
+  const userSet = !!d.intake?.source && d.intake.source !== 'unsure';
+  if (det.confidence === 'not_sure' && !userSet && det.guess) {
+    app.innerHTML = `<section class="source-gate card">
+      <h2>Before we build your report: are you on public water or a private well?</h2>
+      <p><strong>${esc(address)}</strong></p>
+      ${det.reasons?.length ? `<ul>${det.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <p class="small muted">Nearby neighborhoods can have private wells even when maps are estimated.</p>
+      <div class="source-gate-actions">
+        <button type="button" class="btn btn-primary" data-gate="public">Public water</button>
+        <button type="button" class="btn btn-outline" data-gate="well">Private well</button>
+        <button type="button" class="btn btn-outline" data-gate="unsure">I'm not sure</button>
+      </div>
+      <div class="source-gate-help" hidden>
+        <p class="small muted"><strong>How to tell:</strong> Public water usually means you get a monthly or quarterly water bill and have a water meter (often in the basement, pit, or utility closet). A private well usually has a pressure tank inside the home and a well cap outside in the yard.</p>
+        <button type="button" class="btn btn-outline" data-gate="guess">Show best-guess report anyway</button>
+      </div>
+    </section>`;
+    app.querySelector('[data-gate="public"]').addEventListener('click', () => setSource('public'));
+    app.querySelector('[data-gate="well"]').addEventListener('click', () => setSource('well'));
+    app.querySelector('[data-gate="unsure"]').addEventListener('click', () => {
+      const help = app.querySelector('.source-gate-help');
+      if (help) help.hidden = !help.hidden;
+    });
+    app.querySelector('[data-gate="guess"]').addEventListener('click', () => setSource(det.guess));
+    return;
+  }
   const f = tpl('tpl-report');
   const r = d.report, isWell = d.source === 'well', sc = d.score || {};
   f.querySelector('[data-f="head"]').classList.add(isWell ? 'well' : 'public');
+  f.querySelector('[data-f="head"]').insertAdjacentHTML('afterend', `<div class="test-disclaimer"><strong>Public and county records are only a starting point.</strong> The only way to know your specific home's water quality is a certified water test.</div>`);
   setF(f, 'badge', isWell ? (d.overridden ? 'Private well (you told us)' : 'Likely private well') : (d.overridden ? 'Public water (you told us)' : 'Public water'));
   const addr = titleCase(d.geo.matchedAddress);
   setF(f, 'sub', isWell
@@ -323,9 +376,18 @@ function renderReport(d, address) {
     : `${addr} · ${r.system ? titleCase(r.system.name) + ' (' + r.system.pwsid + ')' : 'Water system not matched'}`);
   // 1. score
   f.querySelector('[data-f="dial"]').innerHTML = dialSVG(sc.score);
-  setF(f, 'score-label', sc.score == null ? 'No score' : `Water Score: ${sc.label}`);
+  setF(f, 'score-label', sc.score == null ? `Water Score: ${sc.label || 'Not enough data to score'}` : `Water Score: ${sc.label}`);
+  if (sc.score == null && sc.unknowns?.length) {
+    f.querySelector('[data-f="dial"]').insertAdjacentHTML('afterend', `<p class="small muted score-unknowns">${esc(sc.unknowns.join('; '))}</p>`);
+  }
+  if (sc.score != null && sc.partial && sc.kind === 'public') {
+    f.querySelector('[data-f="score-label"]')?.insertAdjacentHTML('afterend', ' <span class="badge-partial">Partial data</span>');
+  }
   setF(f, 'score-sub', isWell ? `Typical for wells in ${r.county || 'this'} County. Not a safety rating or a test of your home.` : 'From public records for your water system. Not a safety rating or a test of your home.');
   setF(f, 'score-cost', sc.deductions?.length ? `· ${sc.deductions.length} item${sc.deductions.length > 1 ? 's' : ''} cost points` : '· nothing cost points');
+  if (sc.score != null && sc.partial && sc.kind === 'public' && sc.unknowns?.length) {
+    f.querySelector('[data-f="score-cost"]')?.insertAdjacentHTML('afterend', `<p class="small muted score-partial-note">${(sc.deductions || []).length === 0 ? `No violations on record — not a clean test (${esc(sc.unknowns.join('; '))}).` : `Some public datasets missing: ${esc(sc.unknowns.join('; '))}.`}</p>`);
+  }
   const rulesTxt = isWell
     ? 'Start at 100. For each item, subtract points in proportion to the share of tested wells in your county that exceeded the EPA standard, with a cap per item (bacteria, nitrate, lead and arsenic count most). Very hard water costs a few points.'
     : 'Start at 100. Subtract points for health-based violations in the last 5 years (15 each, max 30), violations not yet resolved (5 each, max 15), lead above 10 ppb (15) or 15 ppb (25), PFOA or PFOS above 4 ppt (15 each), other PFAS over their limits (5 each), and repeated missed testing (5 for 3+, 10 for 8+).';
@@ -334,10 +396,6 @@ function renderReport(d, address) {
     ${sc.unknowns?.length ? `<p class="small muted">Not included (no data): ${esc(sc.unknowns.join('; '))}.</p>` : ''}
     <p class="small muted">The score summarizes ${isWell ? 'Penn State county well data' : 'EPA records'} so you can compare at a glance. It is <strong>not a safety rating</strong> and not a test of your home's water.</p>`;
   // source line (editable, non-blocking)
-  const det = d.detection || { confidence: 'confident', guess: d.detected, reasons: [] };
-  const sysName = titleCase(d.system?.name || det.systemName || '');
-  const unsure = !!d.unsure;
-  const userSet = !!d.intake?.source && d.intake.source !== 'unsure';
   setF(f, 'sl-text', isWell
     ? `Showing results for a private well${r.county ? ` (typical for ${r.county} County)` : ''}${d.overridden ? ', as you told us' : userSet ? ', as you confirmed' : ''}.`
     : `Showing results for public water${sysName ? ` (${sysName})` : ''}${d.overridden ? ', as you told us' : userSet ? ', as you confirmed' : ''}.`);
@@ -406,6 +464,9 @@ function renderReport(d, address) {
       <div class="rec-cta"><a href="#/book?type=virtual" class="btn btn-primary">Book a free virtual consult</a>${i === 0 && rc.generic ? '<button type="button" class="btn btn-outline" data-jump="test-home">Test your tap</button>' : ''}</div>
     </article>`).join('');
   setF(f, 'rec-foot', 'Prices are rough national installed-cost ranges from consumer cost guides, labeled as estimates, not PA Water Solutions quotes. Your price depends on a test of your water and your plumbing. Brand and model names are placeholders.');
+  const recFootEl = f.querySelector('[data-f="rec-foot"]');
+  if (recFootEl) recFootEl.insertAdjacentHTML('afterend', waterTestBoxHTML(true));
+  else f.querySelector('[data-f="complete"]')?.insertAdjacentHTML('beforebegin', waterTestBoxHTML(true));
   const top = rc.top;
   if (top) {
     setF(f, 'side-title', top.title); setF(f, 'side-prod', top.product);
@@ -452,13 +513,6 @@ function renderReport(d, address) {
   const jumpTo = id => { const t = document.getElementById(id); if (!t) return; t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash'); window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }); };
   app.querySelectorAll('[data-sol]').forEach(el => el.addEventListener('click', () => jumpTo(el.dataset.sol)));
   app.querySelector('[data-f="side-why"]')?.addEventListener('click', () => jumpTo(rc.top?.anchor || 'recommended'));
-  const setSource = src => {
-    const it = getIntake(address) || {};
-    setIntake(address, { ...it, source: src });
-    fetch('/api/intake', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address, intake: { ...it, source: src } }) }).catch(() => {});
-    const h = '#/result?address=' + encodeURIComponent(address);
-    if (location.hash === h) route(); else location.hash = h;
-  };
   app.querySelector('[data-f="sl-switch"]').addEventListener('click', () => setSource(isWell ? 'public' : 'well'));
   app.querySelectorAll('[data-f="sl-chips"] button').forEach(b => b.addEventListener('click', () => {
     if (b.dataset.src === 'unsure') { const ht = app.querySelector('[data-f="howtell"]'); ht.open = true; b.classList.add('on'); app.querySelectorAll('[data-f="sl-chips"] button').forEach(x => x !== b && x.classList.remove('on')); setSource('unsure'); return; }
@@ -527,6 +581,7 @@ function renderUpload() {
   setF(f, 'maxmb', CONFIG.MAX_UPLOAD_MB);
   app.replaceChildren(f); window.scrollTo(0, 0);
   const form = document.getElementById('upload-form');
+  form?.insertAdjacentHTML('afterend', waterTestBoxHTML(false));
   const c = getContact(); ['name', 'email', 'phone', 'address'].forEach(k => { if (c[k]) form[k].value = c[k]; });
   const fileInput = document.getElementById('file'), drop = document.getElementById('drop'), dropText = document.getElementById('drop-text');
   const showFile = () => { const fl = fileInput.files[0]; if (fl) dropText.innerHTML = `<strong>${esc(fl.name)}</strong><br><span class="small muted">${(fl.size / 1024 / 1024).toFixed(2)} MB · tap to change</span>`; };
