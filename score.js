@@ -6,8 +6,11 @@ const RULES = {
     unresolved:        { label: 'Violation not yet resolved', pointsEach: 5, cap: 15 },
     lead15:            { label: 'Lead 90th percentile above 15 ppb (EPA action level)', points: 25 },
     lead10:            { label: 'Lead 90th percentile above 10 ppb (new EPA trigger level)', points: 15 },
+    lead5:             { label: 'Lead 90th percentile 5–10 ppb (moderate detection)', points: 5 },
     pfoa:              { label: 'PFOA above EPA limit (4 ppt)', points: 15 },
+    pfoa2:             { label: 'PFOA 2–4 ppt (approaching EPA limit)', points: 5 },
     pfos:              { label: 'PFOS above EPA limit (4 ppt)', points: 15 },
+    pfos2:             { label: 'PFOS 2–4 ppt (approaching EPA limit)', points: 5 },
     pfasOther:         { label: 'Other PFAS above EPA limit (PFHxS, PFNA, GenX 10 ppt; Hazard Index 1)', pointsEach: 5, cap: 10 },
     monitoring3:       { label: '3+ missed/late monitoring or reporting violations (5 years)', points: 5 },
     monitoring8:       { label: '8+ missed/late monitoring or reporting violations (5 years)', points: 10 },
@@ -33,29 +36,47 @@ const r1 = n => Math.round(n * 10) / 10;
 function publicScore(lk) {
   const R = RULES.public, d = [];
   const v5 = lk.viol5 || null;
+  const comp = !v5 && Array.isArray(lk.compliance?.violations) ? lk.compliance.violations : null;
   if (v5) {
     if (v5.healthBased.length) d.push({ label: R.healthViolation.label, detail: `${v5.healthBased.length} on record`, points: Math.min(R.healthViolation.cap, v5.healthBased.length * R.healthViolation.pointsEach) });
     if (v5.unresolved.length) d.push({ label: R.unresolved.label, detail: `${v5.unresolved.length} not marked returned-to-compliance`, points: Math.min(R.unresolved.cap, v5.unresolved.length * R.unresolved.pointsEach) });
     const mr = v5.monitoring.length;
     if (mr >= 8) d.push({ label: R.monitoring8.label, detail: `${mr} in 5 years`, points: R.monitoring8.points });
     else if (mr >= 3) d.push({ label: R.monitoring3.label, detail: `${mr} in 5 years`, points: R.monitoring3.points });
+  } else if (comp) {
+    const hb = comp.filter(v => v.healthBased);
+    const open = hb.filter(v => v.resolved === false);
+    const mr = comp.filter(v => !v.healthBased).length;
+    if (hb.length) d.push({ label: 'Health-based violation (last 3 years, EPA ECHO)', detail: `${hb.length} on record`, points: Math.min(R.healthViolation.cap, hb.length * R.healthViolation.pointsEach) });
+    if (open.length) d.push({ label: R.unresolved.label, detail: `${open.length} not marked returned-to-compliance`, points: Math.min(R.unresolved.cap, open.length * R.unresolved.pointsEach) });
+    if (mr >= 8) d.push({ label: '8+ missed/late monitoring or reporting violations (3 years, EPA ECHO)', detail: `${mr} in 3 years`, points: R.monitoring8.points });
+    else if (mr >= 3) d.push({ label: '3+ missed/late monitoring or reporting violations (3 years, EPA ECHO)', detail: `${mr} in 3 years`, points: R.monitoring3.points });
   }
   const pb = lk.lead90?.value;
   if (typeof pb === 'number') {
     if (pb > 0.015) d.push({ label: R.lead15.label, detail: `${r1(pb * 1000)} ppb`, points: R.lead15.points });
     else if (pb > 0.010) d.push({ label: R.lead10.label, detail: `${r1(pb * 1000)} ppb`, points: R.lead10.points });
+    else if (pb >= 0.005) d.push({ label: R.lead5.label, detail: `${r1(pb * 1000)} ppb`, points: R.lead5.points });
   }
   const p = lk.pfas;
   if (p && p.sampled) {
     if (p.pfoa > 4) d.push({ label: R.pfoa.label, detail: `highest average ${p.pfoa} ppt`, points: R.pfoa.points });
+    else if (p.pfoa >= 2) d.push({ label: R.pfoa2.label, detail: `highest average ${p.pfoa} ppt`, points: R.pfoa2.points });
     if (p.pfos > 4) d.push({ label: R.pfos.label, detail: `highest average ${p.pfos} ppt`, points: R.pfos.points });
+    else if (p.pfos >= 2) d.push({ label: R.pfos2.label, detail: `highest average ${p.pfos} ppt`, points: R.pfos2.points });
     const others = p.overOther || [];
     if (others.length) d.push({ label: R.pfasOther.label, detail: others.join(', '), points: Math.min(R.pfasOther.cap, others.length * R.pfasOther.pointsEach) });
   }
+  const hasViol = !!(v5 || comp);
+  const hasLead = typeof pb === 'number';
+  const hasPfas = !!(p && p.sampled);
   const unknowns = [];
-  if (!p || !p.sampled) unknowns.push('PFAS (system not sampled in EPA\'s UCMR 5)');
-  if (typeof pb !== 'number') unknowns.push('Lead 90th percentile (no EPA record found)');
-  if (!v5) unknowns.push('5-year violation history (EPA data unavailable right now)');
+  if (!hasPfas) unknowns.push('PFAS (system not sampled in EPA\'s UCMR 5)');
+  if (!hasLead) unknowns.push('Lead 90th percentile (no EPA record found)');
+  if (!hasViol) unknowns.push('Violation history (EPA data unavailable right now)');
+  if (!hasViol || unknowns.length >= 2) {
+    return { score: null, label: 'Not enough data to score', deductions: d, unknowns, partial: true, kind: 'public' };
+  }
   return finish(d, unknowns, 'public');
 }
 
@@ -79,7 +100,7 @@ function finish(deductions, unknowns, kind) {
   const total = deductions.reduce((s, x) => s + x.points, 0);
   const score = Math.max(0, Math.round(100 - total));
   const label = RULES.bands.find(([min]) => score >= min)[1];
-  return { score, label, deductions, unknowns, kind };
+  return { score, label, deductions, unknowns, partial: unknowns.length > 0, kind };
 }
 
 module.exports = { RULES, publicScore, wellScore };
