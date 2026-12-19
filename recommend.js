@@ -38,7 +38,8 @@ function pickHardness(rep, intake = {}, source) {
     if (metalsArea) notes.push('Salt-free conditioners need low iron, manganese and sulfide. Many wells here have iron or manganese, so a lab test decides between salt-free, a softener, or an iron filter first.');
     else if (source === 'well') notes.push('Salt-free conditioners need low iron, manganese and sulfide. On a well, a lab test confirms that first.');
   } else {
-    alts = [pick === 'twin' ? 'softener_salt' : 'softener_twin', ...(overTac ? [] : ['tac_nac'])];
+    alts = [pick === 'twin' ? 'softener_salt' : 'softener_twin', 'tac_nac'];
+    notes.push('Metered salt-based softeners are the strongest solution at high hardness, while salt-free TAC works well for scale prevention at lower cost and maintenance. Salt softeners exchange calcium/magnesium for sodium (or potassium chloride if avoiding sodium), use electricity and a drain line, require salt bag refills, and add modest sodium to drinking water unless paired with under-sink RO.');
     notes.push(overTac ? 'Salt-free conditioners aren\'t rated for water this hard (makers cap them around 30 gpg).'
       : mg == null ? 'Prefer no salt? A salt-free conditioner still cuts scale in lab tests, but it leaves the minerals in, so spotting stays. A metered high-efficiency softener uses far less salt than older timer units.'
       : 'Prefer no salt? A salt-free conditioner still cuts scale in lab tests, but at this hardness you would see spotting. A metered high-efficiency softener uses far less salt than older units.');
@@ -112,7 +113,7 @@ function build(rep, intake = {}, source) {
       anchor: 'sol-' + b.id, bundleId: b.id, concerns: [...b.concerns, ...(o.extraConcerns || [])], findings: o.findings || [], title: b.title, headline: pick?.headline || b.headline, pitch: pick?.pitch || b.pitch, pickWhy: pick?.why || null,
       primary: card(primary), alternatives: alts.map(card).filter(Boolean).slice(0, 4), bundle: bundle.map(card).filter(Boolean),
       claimNote: pick?.claimNote || b.claimNote, claimSources: src(pick?.claimSources || b.claimSources), requires: b.requires || null, notes,
-      brand: SOL[primary]?.suggested ? 'Suggested: ' + SOL[primary].suggested : 'Brand / model: PLACEHOLDER',
+      brand: 'Approach: installed category range — no specific brand lock-in',
     };
   });
   const anchors = {};
