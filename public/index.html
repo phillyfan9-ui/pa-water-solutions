@@ -7,6 +7,13 @@
   <meta name="description" content="Look up your Pennsylvania home's water source, see your public water system's record, or book a well water test.">
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
+  <link rel="canonical" href="https://pawatersolutions.com/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="PA Water Solutions">
+  <meta property="og:title" content="PA Water Solutions — Know what's in your water">
+  <meta property="og:description" content="Free, ungated Pennsylvania water quality reports and independent treatment options for Phoenixville and a 25-mile surrounding area.">
+  <meta property="og:url" content="https://pawatersolutions.com/">
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":"PA Water Solutions","url":"https://pawatersolutions.com/","email":"info@pawatersolutions.com","address":{"@type":"PostalAddress","addressLocality":"Phoenixville","addressRegion":"PA","postalCode":"19460","addressCountry":"US"},"areaServed":{"@type":"AdministrativeArea","description":"25-mile radius around Phoenixville, PA"}}</script>
 </head>
 <body>
   <header class="topbar">
@@ -15,7 +22,8 @@
       <a href="#/">Check my water</a>
       <a href="#/upload">Upload results</a>
       <a href="#/book">Book a consult</a>
-      <a href="#/home">About us</a>
+       <a href="#/guide">Solutions guide</a>
+            <a href="#/home">About us</a>
       <a href="#/home" data-scroll="contact" class="btn btn-small">Contact</a>
     </nav>
   </header>
@@ -26,6 +34,7 @@
     <div class="footer-inner">
       <div><strong>PA Water Solutions</strong><br><span class="muted">Water testing, filtration and softening for Pennsylvania homes.</span></div>
       <div class="muted small">Beta. Public water data comes from the U.S. EPA (Community Water System Service Area Boundaries, SDWIS and ECHO) and the U.S. Census Bureau geocoder. Results are informational and are not a substitute for a certified lab test.</div>
+      <div class="muted small">Questions? <a href="mailto:info@pawatersolutions.com">info@pawatersolutions.com</a></div>
     </div>
   </footer>
 
@@ -165,7 +174,6 @@
 
   <template id="tpl-upload">
     <section class="page narrow">
-      <p class="eyebrow dark">Step 3 of 5</p>
       <h1>Upload your lab results</h1>
       <p class="muted">Send us your certified lab report as a PDF or a clear photo. We'll keep it on file for your consultation.</p>
       <form id="upload-form" class="card leadform">
