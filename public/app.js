@@ -19,6 +19,14 @@ function setF(root, key, val, attr) {
   });
 }
 
+function setSeo(title, desc) {
+  document.title = title;
+  const setMeta = (sel, val) => { const el = document.querySelector(sel); if (el && val != null) el.setAttribute('content', val); };
+  setMeta('meta[name="description"]', desc);
+  setMeta('meta[property="og:title"]', title);
+  setMeta('meta[property="og:description"]', desc);
+}
+
 const FORM_CONFIG = {
   'contact':       { button: 'Send message', showAddress: true },
   'advanced-test': { button: 'Request an advanced test', showMessage: false },
@@ -40,7 +48,7 @@ function mountLeadForms(root, context = {}) {
       const err = form.querySelector('.form-error');
       err.hidden = true;
       const data = Object.fromEntries(new FormData(form));
-      if (!data.phone && !data.email) { err.textContent = 'Please add a phone number or email so we can reach you.'; err.hidden = false; return; }
+      if (!String(data.name || '').trim() || (!String(data.phone || '').trim() && !String(data.email || '').trim())) { err.textContent = 'Please enter your name and at least a phone number or email address.'; err.hidden = false; return; }
       const btn = form.querySelector('button'); btn.disabled = true;
       try {
         const r = await fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -195,6 +203,22 @@ async function renderResult(address, source) {
   return renderNotFound(data, address);
 }
 
+function waterTestBoxHTML(includeUploadCta = true) {
+  return `<section class="water-test-box card">
+  <h3>Order a water test &amp; send us the results</h3>
+  <p class="muted">We don't sell or run lab tests so results stay independent.</p>
+  <ul class="water-test-list">
+    <li><strong>Quick at-home test strips (under ~$20):</strong> Fine for quick screening of hardness, pH, and chlorine only—not lead, bacteria, or PFAS.</li>
+    <li><strong>Penn State AASL Lab Kits (local, accredited):</strong> <a href="https://agsci.psu.edu/aasl/water-testing/drinking-water-testing" target="_blank" rel="noopener">Order from Penn State AASL</a> — Standard $60, Aesthetics/Corrosivity + Lead $125, Extensive $220.</li>
+    <li><strong>Tap Score PFAS / Comprehensive Kits:</strong> <a href="https://mytapscore.com/collections/pfas-tests-for-drinking-water" target="_blank" rel="noopener">Order from Tap Score</a> — EPA 537.1 PFAS $335, Advanced City + PFAS $399.</li>
+    <li><strong>Accredited Lab Directories:</strong> <a href="https://www.pa.gov/agencies/dep/residents/my-water/private-wells/water-testing" target="_blank" rel="noopener">PA DEP Accredited Lab Directory</a> · <a href="https://extension.psu.edu/faq-pfas-testing-services-and-laboratories-directory" target="_blank" rel="noopener">Penn State PFAS Lab List</a></li>
+  </ul>
+  ${includeUploadCta
+    ? '<p style="margin:1rem 0 0"><a class="btn btn-primary" href="#/upload">Upload your results</a> <span class="small muted">Free plain-English analysis</span></p>'
+    : '<p class="small muted" style="margin:.75rem 0 0">Already have a lab PDF or photo? Upload it above for a free plain-English analysis.</p>'}
+</section>`;
+}
+
 function renderViolations(c) {
   if (!c) return '<p class="muted">We couldn\'t load the compliance record right now. Use the EPA report link below.</p>';
   const groups = {};
@@ -313,9 +337,47 @@ function wellGauges(d) {
 }
 
 function renderReport(d, address) {
+  const setSource = src => {
+    const it = getIntake(address) || {};
+    setIntake(address, { ...it, source: src });
+    fetch('/api/intake', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address, intake: { ...it, source: src } }) }).catch(() => {});
+    const h = '#/result?address=' + encodeURIComponent(address);
+    if (location.hash === h) route(); else location.hash = h;
+  };
+  const det = d.detection || { confidence: 'confident', guess: d.detected, reasons: [] };
+  const sysName = titleCase(d.system?.name || det.systemName || '');
+  const unsure = !!d.unsure;
+  const userSet = !!d.intake?.source && d.intake.source !== 'unsure';
+  if (det.confidence === 'not_sure' && !userSet && det.guess) {
+    app.innerHTML = `<section class="source-gate card">
+      <h2>Before we build your report: are you on public water or a private well?</h2>
+      <p><strong>${esc(address)}</strong></p>
+      ${det.reasons?.length ? `<ul>${det.reasons.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <p class="small muted">Nearby neighborhoods can have private wells even when maps are estimated.</p>
+      <div class="source-gate-actions">
+        <button type="button" class="btn btn-primary" data-gate="public">Public water</button>
+        <button type="button" class="btn btn-outline" data-gate="well">Private well</button>
+        <button type="button" class="btn btn-outline" data-gate="unsure">I'm not sure</button>
+      </div>
+      <div class="source-gate-help" hidden>
+        <p class="small muted"><strong>How to tell:</strong> Public water usually means you get a monthly or quarterly water bill and have a water meter (often in the basement, pit, or utility closet). A private well usually has a pressure tank inside the home and a well cap outside in the yard.</p>
+        <button type="button" class="btn btn-outline" data-gate="guess">Show best-guess report anyway</button>
+      </div>
+    </section>`;
+    app.querySelector('[data-gate="public"]').addEventListener('click', () => setSource('public'));
+    app.querySelector('[data-gate="well"]').addEventListener('click', () => setSource('well'));
+    app.querySelector('[data-gate="unsure"]').addEventListener('click', () => {
+      const help = app.querySelector('.source-gate-help');
+      if (help) help.hidden = !help.hidden;
+    });
+    app.querySelector('[data-gate="guess"]').addEventListener('click', () => setSource(det.guess));
+    return;
+  }
   const f = tpl('tpl-report');
   const r = d.report, isWell = d.source === 'well', sc = d.score || {};
   f.querySelector('[data-f="head"]').classList.add(isWell ? 'well' : 'public');
+  f.querySelector('[data-f="head"]').insertAdjacentHTML('afterend', `<div class="test-disclaimer"><strong>Public and county records are only a starting point.</strong> The only way to know your specific home's water quality is a certified water test.</div>`);
+  if (d.outsidePA) f.querySelector('.test-disclaimer').insertAdjacentHTML('afterend', `<div class="outside-pa-note"><strong>Outside Pennsylvania:</strong> This address appears to be outside PA. EPA PFAS (UCMR 5) and county private-well data on this site are PA-only, so local results may be limited or unavailable.</div>`);
   setF(f, 'badge', isWell ? (d.overridden ? 'Private well (you told us)' : 'Likely private well') : (d.overridden ? 'Public water (you told us)' : 'Public water'));
   const addr = titleCase(d.geo.matchedAddress);
   setF(f, 'sub', isWell
@@ -323,9 +385,18 @@ function renderReport(d, address) {
     : `${addr} · ${r.system ? titleCase(r.system.name) + ' (' + r.system.pwsid + ')' : 'Water system not matched'}`);
   // 1. score
   f.querySelector('[data-f="dial"]').innerHTML = dialSVG(sc.score);
-  setF(f, 'score-label', sc.score == null ? 'No score' : `Water Score: ${sc.label}`);
+  setF(f, 'score-label', sc.score == null ? `Water Score: ${sc.label || 'Not enough data to score'}` : `Water Score: ${sc.label}`);
+  if (sc.score == null && sc.unknowns?.length) {
+    f.querySelector('[data-f="dial"]').insertAdjacentHTML('afterend', `<p class="small muted score-unknowns">${esc(sc.unknowns.join('; '))}</p>`);
+  }
+  if (sc.score != null && sc.partial && sc.kind === 'public') {
+    f.querySelector('[data-f="score-label"]')?.insertAdjacentHTML('afterend', ' <span class="badge-partial">Partial data</span>');
+  }
   setF(f, 'score-sub', isWell ? `Typical for wells in ${r.county || 'this'} County. Not a safety rating or a test of your home.` : 'From public records for your water system. Not a safety rating or a test of your home.');
   setF(f, 'score-cost', sc.deductions?.length ? `· ${sc.deductions.length} item${sc.deductions.length > 1 ? 's' : ''} cost points` : '· nothing cost points');
+  if (sc.score != null && sc.partial && sc.kind === 'public' && sc.unknowns?.length) {
+    f.querySelector('[data-f="score-cost"]')?.insertAdjacentHTML('afterend', `<p class="small muted score-partial-note">${(sc.deductions || []).length === 0 ? `No violations on record — not a clean test (${esc(sc.unknowns.join('; '))}).` : `Some public datasets missing: ${esc(sc.unknowns.join('; '))}.`}</p>`);
+  }
   const rulesTxt = isWell
     ? 'Start at 100. For each item, subtract points in proportion to the share of tested wells in your county that exceeded the EPA standard, with a cap per item (bacteria, nitrate, lead and arsenic count most). Very hard water costs a few points.'
     : 'Start at 100. Subtract points for health-based violations in the last 5 years (15 each, max 30), violations not yet resolved (5 each, max 15), lead above 10 ppb (15) or 15 ppb (25), PFOA or PFOS above 4 ppt (15 each), other PFAS over their limits (5 each), and repeated missed testing (5 for 3+, 10 for 8+).';
@@ -334,10 +405,6 @@ function renderReport(d, address) {
     ${sc.unknowns?.length ? `<p class="small muted">Not included (no data): ${esc(sc.unknowns.join('; '))}.</p>` : ''}
     <p class="small muted">The score summarizes ${isWell ? 'Penn State county well data' : 'EPA records'} so you can compare at a glance. It is <strong>not a safety rating</strong> and not a test of your home's water.</p>`;
   // source line (editable, non-blocking)
-  const det = d.detection || { confidence: 'confident', guess: d.detected, reasons: [] };
-  const sysName = titleCase(d.system?.name || det.systemName || '');
-  const unsure = !!d.unsure;
-  const userSet = !!d.intake?.source && d.intake.source !== 'unsure';
   setF(f, 'sl-text', isWell
     ? `Showing results for a private well${r.county ? ` (typical for ${r.county} County)` : ''}${d.overridden ? ', as you told us' : userSet ? ', as you confirmed' : ''}.`
     : `Showing results for public water${sysName ? ` (${sysName})` : ''}${d.overridden ? ', as you told us' : userSet ? ', as you confirmed' : ''}.`);
@@ -406,6 +473,9 @@ function renderReport(d, address) {
       <div class="rec-cta"><a href="#/book?type=virtual" class="btn btn-primary">Book a free virtual consult</a>${i === 0 && rc.generic ? '<button type="button" class="btn btn-outline" data-jump="test-home">Test your tap</button>' : ''}</div>
     </article>`).join('');
   setF(f, 'rec-foot', 'Prices are rough national installed-cost ranges from consumer cost guides, labeled as estimates, not PA Water Solutions quotes. Your price depends on a test of your water and your plumbing. Brand and model names are placeholders.');
+  const recFootEl = f.querySelector('[data-f="rec-foot"]');
+  if (recFootEl) recFootEl.insertAdjacentHTML('afterend', waterTestBoxHTML(true));
+  else f.querySelector('[data-f="complete"]')?.insertAdjacentHTML('beforebegin', waterTestBoxHTML(true));
   const top = rc.top;
   if (top) {
     setF(f, 'side-title', top.title); setF(f, 'side-prod', top.product);
@@ -448,17 +518,10 @@ function renderReport(d, address) {
     ? `Data: <a href="${esc(r.source?.url || '#')}" target="_blank" rel="noopener">${esc(r.source?.name || 'Penn State AASL')}</a>${r.period ? `, samples ${esc(r.period)}` : ''}; retrieved ${esc(r.source?.retrieved || '')}. Address location: U.S. Census geocoder.`
     : `Data: U.S. EPA Community Water System Service Area Boundaries; SDWIS via Envirofacts (violations, lead 90th percentile); ECHO; <a href="${esc(d.pfas?.source?.url || '#')}" target="_blank" rel="noopener">UCMR 5 PFAS occurrence data</a> (${esc(d.pfas?.source?.datasetNote || '')}); U.S. Census geocoder.`;
   app.replaceChildren(f);
-  app.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); const t = document.getElementById(el.dataset.jump); if (t) window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }); }));
+  app.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); const t = el.dataset.jump === 'detailed' ? (document.getElementById('detailed') || document.querySelector('[data-f="complete"]') || document.querySelector('.sec')) : document.getElementById(el.dataset.jump); if (t) window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }); }));
   const jumpTo = id => { const t = document.getElementById(id); if (!t) return; t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash'); window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }); };
   app.querySelectorAll('[data-sol]').forEach(el => el.addEventListener('click', () => jumpTo(el.dataset.sol)));
   app.querySelector('[data-f="side-why"]')?.addEventListener('click', () => jumpTo(rc.top?.anchor || 'recommended'));
-  const setSource = src => {
-    const it = getIntake(address) || {};
-    setIntake(address, { ...it, source: src });
-    fetch('/api/intake', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ address, intake: { ...it, source: src } }) }).catch(() => {});
-    const h = '#/result?address=' + encodeURIComponent(address);
-    if (location.hash === h) route(); else location.hash = h;
-  };
   app.querySelector('[data-f="sl-switch"]').addEventListener('click', () => setSource(isWell ? 'public' : 'well'));
   app.querySelectorAll('[data-f="sl-chips"] button').forEach(b => b.addEventListener('click', () => {
     if (b.dataset.src === 'unsure') { const ht = app.querySelector('[data-f="howtell"]'); ht.open = true; b.classList.add('on'); app.querySelectorAll('[data-f="sl-chips"] button').forEach(x => x !== b && x.classList.remove('on')); setSource('unsure'); return; }
@@ -527,6 +590,7 @@ function renderUpload() {
   setF(f, 'maxmb', CONFIG.MAX_UPLOAD_MB);
   app.replaceChildren(f); window.scrollTo(0, 0);
   const form = document.getElementById('upload-form');
+  form?.insertAdjacentHTML('afterend', waterTestBoxHTML(false));
   const c = getContact(); ['name', 'email', 'phone', 'address'].forEach(k => { if (c[k]) form[k].value = c[k]; });
   const fileInput = document.getElementById('file'), drop = document.getElementById('drop'), dropText = document.getElementById('drop-text');
   const showFile = () => { const fl = fileInput.files[0]; if (fl) dropText.innerHTML = `<strong>${esc(fl.name)}</strong><br><span class="small muted">${(fl.size / 1024 / 1024).toFixed(2)} MB · tap to change</span>`; };
@@ -657,7 +721,7 @@ function renderBook() {
     if (data.option === 'in-home' && !quote) return fail('Please enter and check the address for the in-home visit.');
     if (!picked) return fail('Please pick a time.');
     if (!data.name) return fail('Please add your name.');
-    if (!data.phone && !data.email) return fail('Please add a phone number or email so we can confirm.');
+    if (!data.phone && !data.email) return fail('Please enter your name and at least a phone number or email address.');
     const sb = form.querySelector('button[type=submit]'); sb.disabled = true;
     try {
       const r = await fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
@@ -710,7 +774,7 @@ function solCardHTML(s, opts = {}) {
     <p class="small"><span class="wl-k">Treats:</span> ${esc(s.treats.slice(0, 3).join('; '))}</p>
     <p class="small muted"><span class="wl-k">Doesn't treat:</span> ${esc(s.doesNotTreat.slice(0, 2).join('; '))}</p>
     <p class="sol-price">${esc(fromPrice(s))}<small> · upkeep ${esc(s.cost.annual)}</small></p>
-    <p class="small muted">${s.suggested ? 'Suggested: ' + esc(s.suggested) : 'Brand / model: PLACEHOLDER'}</p>
+    <p class="small muted">Generic category estimate — no brand lock-in</p>
     ${s.status === 'niche' || s.status === 'option' ? `<p class="small muted"><span class="wl-k">Use only for:</span> ${esc(s.bestFit)}</p>` : ''}
     <div class="sol-btns">
       ${buyable ? `<button type="button" class="btn ${inCart ? 'btn-outline added' : 'btn-primary'}" data-buy="${s.id}">${inCart ? 'Added to request ✓' : 'Buy / request this'}</button>` : '<span class="small muted">Comparison only, not sold for homes</span>'}
@@ -736,7 +800,7 @@ async function renderSolutions() {
     <h2 class="section-title">Full catalog</h2>
     ${cats.map(c => `<h3 class="cat-h">${esc(c)}</h3><div class="sol-grid2">${live.filter(s => s.category === c).map(s => solCardHTML(s)).join('')}</div>`).join('')}
     ${dropped.length ? `<details class="card dropped"><summary>Products we don't sell, and why</summary><ul class="small">${dropped.map(d => `<li><b>${esc(d.item)}:</b> ${esc(d.why)}</li>`).join('')}</ul></details>` : ''}
-    <p class="small muted">${esc(CATALOG.meta.costNote)} Full details: SOLUTIONS.md.</p>
+    <p class="small muted">Installed price ranges are typical Pennsylvania estimates before a site visit. Final pricing depends on plumbing access, sizing, and lab results.</p>
     <div class="order-bar" data-f="obar" hidden><span data-f="ocount"></span><a href="#/order" class="btn btn-primary">Request order →</a></div>
   </section>`;
   const paintBar = () => { const n = getCart().length; const b = app.querySelector('[data-f="obar"]'); b.hidden = !n; app.querySelector('[data-f="ocount"]').textContent = `${n} item${n === 1 ? '' : 's'} selected`; };
@@ -759,7 +823,7 @@ async function renderOrder() {
     <h1>Request your order</h1>
     <p class="muted">No payment today. We'll confirm sizing, compatibility and your exact price before anything is installed.</p>
     <div class="card"><h2>Your request</h2><ul class="order-list">${cart.map(id => { const s = solById(id); return `<li><span><strong>${esc(s.name)}</strong><small>${esc(fromPrice(s))}</small></span><button type="button" class="linkish" data-rm="${id}">Remove</button></li>`; }).join('')}</ul>
-      <p class="small muted">Estimates are national ranges. Your quote depends on your water test, plumbing and install site. Brand / model: PLACEHOLDER.</p></div>
+      <p class="small muted">Estimates are national ranges. Your quote depends on your water test, plumbing and install site. Generic category estimate — no brand lock-in.</p></div>
     <form class="card leadform" id="order-form">
       <h2>Your details</h2>
       <label>Name<input name="name" required value="${esc(c.name || '')}"></label>
@@ -912,28 +976,36 @@ function renderPreinstallDone() {
     <a href="#/" class="btn btn-outline">Back to home</a></section>`;
   window.scrollTo(0, 0);
 }
+function renderGuide() {
+  const cards = [{t:'Salt-free TAC conditioner (scale prevention)',p:'~$1,200–$2,400 installed',how:'Uses template-assisted crystallization media to convert dissolved hardness minerals into microscopic crystals that resist sticking to pipes and water heaters.',best:'Homeowners wanting lower-cost scale protection without salt bags, electricity, or a drain line, including as a lower-cost option even above 180 mg/L hardness.',pros:'No salt refills, no wastewater, no electricity, and preserves beneficial minerals.',cons:'Does not technically soften water, reduce soap scum, or remove dissolved calcium and magnesium from test readings.',maint:'Replace catalytic media cartridge roughly every 3–5 years depending on water volume.',health:'Adds no sodium or potassium to drinking water; retains naturally occurring calcium and magnesium.'},{t:'Metered salt-based water softener',p:'~$1,800–$3,500 installed',how:'Passes water through ion-exchange resin beads that swap calcium and magnesium ions for sodium (or potassium chloride) and regenerates based on measured water usage.',best:'Homes with moderate to very hard water (>180 mg/L) seeking the strongest solution for scale prevention, softer skin/hair, and reduced soap use.',pros:'Proven removal of hardness minerals, longest appliance protection, and metered regeneration avoids unnecessary salt waste.',cons:'Higher upfront cost, ongoing salt bag refills, requires electricity and a drain line, and produces brine discharge.',maint:'Top off salt (or potassium chloride) bags regularly and inspect the brine tank and resin bed periodically.',health:'Adds modest sodium to drinking water (higher at very high hardness); use potassium chloride or pair with under-sink RO if limiting sodium.'},{t:'Whole-house carbon / catalytic carbon tank (chlorine / chloramine)',p:'~$1,500–$3,000 installed',how:'Directs incoming household water through activated or catalytic carbon media to adsorb chlorine, chloramine, VOCs, and taste/odor compounds.',best:'Municipal water homes with noticeable chlorine or chloramine smell, dry skin, or disinfection byproducts.',pros:'Improves taste and odor at every tap and shower, protects plumbing seals and appliances, and requires no salt.',cons:'Does not reduce hardness, minerals, or bacteria on its own; catalytic carbon is needed for chloramine.',maint:'Replace carbon media every 5–10 years (or cartridges per schedule) depending on usage and disinfectant levels.',health:'Adds no sodium; reduces chlorine, chloramine, and organic taste/odor compounds.'},{t:'Under-sink Reverse Osmosis (RO)',p:'~$600–$1,200 installed',how:'Forces drinking water through a sediment pre-filter, carbon filter, and semi-permeable membrane at the kitchen tap to reject dissolved solids.',best:'Families wanting high-purity drinking and cooking water, especially for PFAS, lead, nitrates, arsenic, or removing sodium after a salt softener.',pros:'Broadest contaminant reduction at the tap, removes sodium from softened water, and fits neatly under the sink.',cons:'Treats only one tap, produces reject water during filtration, and slows flow when the storage tank is depleted.',maint:'Change pre/post carbon filters every 6–12 months and the RO membrane every 2–4 years.',health:'Look for NSF/ANSI 58 certification for PFAS, lead, and dissolved solids; optional remineralization cartridge restores taste minerals.'},
+                 {t:'Shower filters',p:'~$40–$150',how:'Threads onto the shower arm using small carbon, KDF, or vitamin C media to reduce free chlorine and odor during showers.',best:'Renters or homes without a whole-house filter. Redundant if you already have a whole-house carbon tank.',pros:'Inexpensive, renter-friendly, DIY screw-on install, and no plumbing modifications needed.',cons:'Does not soften water, remove PFAS, or protect appliances; short media contact time limits reduction.',maint:'Replace the small filter cartridge every 3–6 months depending on water use and chlorine level.',health:'Adds no sodium; reduces shower chlorine vapor and dryness but is not rated for drinking water.'},{t:'Whole-house sediment pre-filter (spin-down / cartridge)',p:'~$250–$650 installed',how:'Traps sand, silt, rust flakes, and suspended debris before water enters downstream filters, softeners, or UV lamps.',best:'Private wells, older galvanized pipes, or any home seeing grit, cloudiness, or clogged aerators.',pros:'Low-cost protection that extends the life of expensive downstream equipment and keeps fixtures clear.',cons:'Does not address dissolved minerals, hardness, chemicals, or microorganisms by itself.',maint:'Flush spin-down screen valves regularly; replace pleated or spun cartridges every 3–6 months.',health:'Adds no sodium; essential upstream protection so UV disinfection light stays clear and effective.'},{t:'UV disinfection (well bacteria)',p:'~$1,000–$2,000 installed',how:'Exposes flowing water to UV-C light inside a stainless chamber to inactivate bacteria, E. coli, coliform, and viruses.',best:'Private wells with positive or recurring bacteria tests. Must be paired with sediment filtration so UV light stays effective.',pros:'Chemical-free disinfection, adds no taste or odor, and protects every tap in the house continuously.',cons:'Requires electricity, cannot treat turbid/hard/iron-heavy water without pre-treatment, and leaves no residual protection in pipes.',maint:'Replace the UV lamp annually and clean the quartz sleeve every 6–12 months.',health:'Adds no sodium or chemicals; designed to inactivate microbiological contaminants after proper pre-filtration.'},{t:'Air-injection oxidizing / iron & manganese filter',p:'~$1,800–$3,500 installed',how:'Injects a small pocket of air to oxidize dissolved iron, manganese, and sulfur odor into particles, then traps and backwashes them out.',best:'PA private wells with rusty orange/black staining, metallic taste, or rotten-egg (hydrogen sulfide) odor.',pros:'Handles high iron and sulfur without chemical feeders like chlorine or peroxide in most moderate cases.',cons:'Requires a drain line and electricity, adds tank footprint, and needs proper pH and sizing for heavy loads.',maint:'Periodic air-valve/injector cleaning and media replacement roughly every 5–10 years.',health:'Adds no sodium; primarily targets aesthetic/staining minerals and sulfur odor rather than regulated pathogens.'},
+                 {t:'Acid neutralizer (low-pH PA wells)',p:'~$1,500–$2,800 installed',how:'Passes acidic well water through a tank of crushed calcite (and sometimes corosex) that gradually dissolves to raise pH closer to neutral.',best:'Low-pH Pennsylvania private wells showing blue-green copper staining, pinhole pipe leaks, or metallic taste.',pros:'Stops ongoing pipe corrosion, helps prevent copper and lead leaching from household plumbing, and requires no salt or chemicals.',cons:'Slightly increases water hardness and mineral content, so it is often paired with a softener or conditioner when starting hardness is moderate.',maint:'Replenish sacrificial calcite mineral media roughly every 1–2 years depending on pH and water usage.',health:'Adds no sodium; reduces risk of copper/lead leaching caused by acidic water corroding metal pipes.'},{t:'Smart automatic leak-detection shutoff valve',p:'~$600–$1,400 installed',how:'Installs inline on the main water supply and monitors flow and pressure patterns, automatically shutting off water when a burst pipe or unusual leak is detected.',best:'Homeowners wanting 24/7 freeze, burst-pipe, and vacation flood protection across the entire home.',pros:'Prevents costly water damage, alerts your phone to slow drips or running toilets, and requires no media or filter changes.',cons:'Does not filter or soften water; requires Wi-Fi, electrical power, and a compatible main line.',maint:'Periodically test the valve cycle in the app and verify power/Wi-Fi connectivity.',health:'No effect on water chemistry or sodium; strictly a plumbing protection device.'},{t:'Specialty media (arsenic, nitrate, radium/radon)',p:'~$1,800–$4,500+ installed depending on contaminant & lab test',how:'Uses targeted ion-exchange resin, adsorptive media, aeration, or specialized multi-stage systems engineered around verified certified lab results.',best:'Private wells with confirmed arsenic, nitrate, radium, or radon above health benchmarks.',pros:'Specifically sized and selected to address regulated, health-related well contaminants that standard carbon or softeners cannot remove.',cons:'Requires certified lab testing before sizing, ongoing re-testing after install, and higher media or installation costs.',maint:'Re-test water regularly to verify contaminant breakthrough and replace specialty media on the lab-verified schedule.',health:'Targets serious health-linked contaminants; confirm third-party certification and follow up with certified lab testing rather than relying on assumptions.'}];
+  const cardsHtml = cards.map(c => `<article class="card guide-card"><h3>${c.t}</h3><p class="guide-price">${c.p}</p><p><strong>How it works:</strong> ${c.how}</p><p><strong>Best for:</strong> ${c.best}</p><p><strong>Pros:</strong> ${c.pros}</p><p><strong>Cons:</strong> ${c.cons}</p><p><strong>Maintenance:</strong> ${c.maint}</p><p><strong>Health / sodium notes:</strong> ${c.health}</p></article>`).join('');
+  app.innerHTML = `<section class="guide-page"><header class="guide-header"><p class="eyebrow">Water Solutions Guide</p><h1>Every water treatment option, explained plainly</h1><p class="lead">Installed price ranges below are typical Pennsylvania estimates. No brand lock-in, no sales pressure, and no medical advice — just how each category works, what it costs, and what to maintain.</p></header><aside class="guide-callout"><h2>Hard water trade-off: softener vs. salt-free TAC</h2><p>Even at high hardness (&gt;180 mg/L), a lower-cost salt-free TAC conditioner stays available alongside a metered salt-based softener. Metered salt-based softeners are the strongest solution for very hard water, while TAC helps prevent scale at lower upfront cost and maintenance. Salt softeners exchange calcium and magnesium for sodium (or potassium chloride if avoiding sodium), require salt bag refills, electricity, and a drain line, and add modest sodium to drinking water unless paired with under-sink RO.</p></aside><div class="guide-grid">${cardsHtml}</div><section class="card guide-avoid"><h2>Options we don't recommend (and why)</h2><ul><li><strong>Electronic / magnetic descalers:</strong> No reliable independent evidence that wrapping coils around a pipe prevents hard-water scale consistently across PA water chemistry.</li><li><strong>Timer-based softeners:</strong> Regenerate on a fixed clock instead of actual water usage, wasting salt, water, and electricity compared with metered units.</li><li><strong>Uncertified PFAS claims:</strong> Look for third-party NSF/ANSI 53 or 58 PFAS reduction certification rather than vague &ldquo;removes forever chemicals&rdquo; marketing claims.</li></ul></section><div class="guide-cta"><a class="btn btn-primary" href="#/">Check my water</a> <a class="btn btn-outline" href="#/solutions">Compare priced options</a> <a class="btn btn-outline" href="#/upload">Upload lab results</a></div>${waterTestBoxHTML(true)}</section>`; window.scrollTo({ top: 0 });
+}
 
 // ---------- Router ----------
 function route() {
   const h = location.hash || '#/';
   const [path, qs] = h.slice(1).split('?');
   const params = new URLSearchParams(qs || '');
-  if (path === '/home') return renderHome(sessionStorage.getItem('scrollTo') && (sessionStorage.removeItem('scrollTo'), 'contact'));
-  if (path === '/result' && params.get('address')) return renderResult(params.get('address'), params.get('source'));
-  if (path === '/upload') return renderUpload();
+  if (path === '/home') { setSeo('PA Water Solutions — Home', 'Check your Pennsylvania drinking water quality, EPA PFAS data, private well risks, and treatment options.'); return renderHome(sessionStorage.getItem('scrollTo') && (sessionStorage.removeItem('scrollTo'), 'contact')); }
+  if (path === '/result' && params.get('address')) { setSeo('Water Quality Report — PA Water Solutions', 'Local water quality report for ' + params.get('address') + ' including EPA PFAS, violations, and well-risk data.'); return renderResult(params.get('address'), params.get('source')); }
+  if (path === '/upload') { setSeo('Upload Water Test — PA Water Solutions', 'Upload your existing water test results for personalized PA treatment recommendations.'); return renderUpload(); }
   if (path === '/uploaded') return renderUploaded();
-  if (path === '/book') return renderBook();
-  if (path === '/solutions') return renderSolutions();
+  if (path === '/book') { setSeo('Book a Consultation — PA Water Solutions', 'Schedule a free virtual or in-home Pennsylvania water quality consultation.'); return renderBook(); }
+  if (path === '/solutions') { setSeo('Water Treatment Solutions — PA Water Solutions', 'Compare Pennsylvania water filtration, softener, and PFAS treatment systems.'); return renderSolutions(); }
+  if (path === '/guide') { setSeo('Water Quality Guide — PA Water Solutions', 'Learn about Pennsylvania drinking water contaminants, PFAS, lead, hardness, and private wells.'); return renderGuide(); }
   if (path === '/order') return renderOrder();
   if (path === '/preinstall') return renderPreinstall();
   if (path === '/preinstall-done') return renderPreinstallDone();
   if (path === '/booked') return renderBooked();
   window.scrollTo(0, 0);
-  return renderLanding();
+  setSeo('PA Water Solutions — Check Your Water', 'Free Pennsylvania drinking water report by address using EPA PFAS (UCMR 5) and county well data.'); return renderLanding();
 }
 document.addEventListener('click', e => {
   const a = e.target.closest('[data-scroll]');
-  if (a) { if (location.hash === '#/home') { e.preventDefault(); document.getElementById(a.dataset.scroll)?.scrollIntoView({ behavior: 'smooth' }); } else sessionStorage.setItem('scrollTo', a.dataset.scroll); }
+  if (a) { e.preventDefault(); const target = a.dataset.scroll; if (location.hash === '#/home') { document.getElementById(target)?.scrollIntoView({ behavior: 'smooth' }); } else { sessionStorage.setItem('scrollTo', target); location.hash = '#/home'; setTimeout(() => document.getElementById(target)?.scrollIntoView({ behavior: 'smooth' }), 80); } }
 });
 window.addEventListener('hashchange', route);
 fetch('/api/config').then(r => r.json()).then(c => { CONFIG = c; route(); });
