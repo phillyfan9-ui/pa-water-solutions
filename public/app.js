@@ -19,6 +19,14 @@ function setF(root, key, val, attr) {
   });
 }
 
+function setSeo(title, desc) {
+  document.title = title;
+  const setMeta = (sel, val) => { const el = document.querySelector(sel); if (el && val != null) el.setAttribute('content', val); };
+  setMeta('meta[name="description"]', desc);
+  setMeta('meta[property="og:title"]', title);
+  setMeta('meta[property="og:description"]', desc);
+}
+
 const FORM_CONFIG = {
   'contact':       { button: 'Send message', showAddress: true },
   'advanced-test': { button: 'Request an advanced test', showMessage: false },
@@ -40,7 +48,7 @@ function mountLeadForms(root, context = {}) {
       const err = form.querySelector('.form-error');
       err.hidden = true;
       const data = Object.fromEntries(new FormData(form));
-      if (!data.phone && !data.email) { err.textContent = 'Please add a phone number or email so we can reach you.'; err.hidden = false; return; }
+      if (!String(data.name || '').trim() || (!String(data.phone || '').trim() && !String(data.email || '').trim())) { err.textContent = 'Please enter your name and at least a phone number or email address.'; err.hidden = false; return; }
       const btn = form.querySelector('button'); btn.disabled = true;
       try {
         const r = await fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -369,6 +377,7 @@ function renderReport(d, address) {
   const r = d.report, isWell = d.source === 'well', sc = d.score || {};
   f.querySelector('[data-f="head"]').classList.add(isWell ? 'well' : 'public');
   f.querySelector('[data-f="head"]').insertAdjacentHTML('afterend', `<div class="test-disclaimer"><strong>Public and county records are only a starting point.</strong> The only way to know your specific home's water quality is a certified water test.</div>`);
+  if (d.outsidePA) f.querySelector('.test-disclaimer').insertAdjacentHTML('afterend', `<div class="outside-pa-note"><strong>Outside Pennsylvania:</strong> This address appears to be outside PA. EPA PFAS (UCMR 5) and county private-well data on this site are PA-only, so local results may be limited or unavailable.</div>`);
   setF(f, 'badge', isWell ? (d.overridden ? 'Private well (you told us)' : 'Likely private well') : (d.overridden ? 'Public water (you told us)' : 'Public water'));
   const addr = titleCase(d.geo.matchedAddress);
   setF(f, 'sub', isWell
@@ -509,7 +518,7 @@ function renderReport(d, address) {
     ? `Data: <a href="${esc(r.source?.url || '#')}" target="_blank" rel="noopener">${esc(r.source?.name || 'Penn State AASL')}</a>${r.period ? `, samples ${esc(r.period)}` : ''}; retrieved ${esc(r.source?.retrieved || '')}. Address location: U.S. Census geocoder.`
     : `Data: U.S. EPA Community Water System Service Area Boundaries; SDWIS via Envirofacts (violations, lead 90th percentile); ECHO; <a href="${esc(d.pfas?.source?.url || '#')}" target="_blank" rel="noopener">UCMR 5 PFAS occurrence data</a> (${esc(d.pfas?.source?.datasetNote || '')}); U.S. Census geocoder.`;
   app.replaceChildren(f);
-  app.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); const t = document.getElementById(el.dataset.jump); if (t) window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }); }));
+  app.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', e => { e.preventDefault(); const t = el.dataset.jump === 'detailed' ? (document.getElementById('detailed') || document.querySelector('[data-f="complete"]') || document.querySelector('.sec')) : document.getElementById(el.dataset.jump); if (t) window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }); }));
   const jumpTo = id => { const t = document.getElementById(id); if (!t) return; t.classList.remove('flash'); void t.offsetWidth; t.classList.add('flash'); window.scrollTo({ top: t.getBoundingClientRect().top + window.scrollY - 80, behavior: 'smooth' }); };
   app.querySelectorAll('[data-sol]').forEach(el => el.addEventListener('click', () => jumpTo(el.dataset.sol)));
   app.querySelector('[data-f="side-why"]')?.addEventListener('click', () => jumpTo(rc.top?.anchor || 'recommended'));
@@ -712,7 +721,7 @@ function renderBook() {
     if (data.option === 'in-home' && !quote) return fail('Please enter and check the address for the in-home visit.');
     if (!picked) return fail('Please pick a time.');
     if (!data.name) return fail('Please add your name.');
-    if (!data.phone && !data.email) return fail('Please add a phone number or email so we can confirm.');
+    if (!data.phone && !data.email) return fail('Please enter your name and at least a phone number or email address.');
     const sb = form.querySelector('button[type=submit]'); sb.disabled = true;
     try {
       const r = await fetch('/api/lead', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
@@ -765,7 +774,7 @@ function solCardHTML(s, opts = {}) {
     <p class="small"><span class="wl-k">Treats:</span> ${esc(s.treats.slice(0, 3).join('; '))}</p>
     <p class="small muted"><span class="wl-k">Doesn't treat:</span> ${esc(s.doesNotTreat.slice(0, 2).join('; '))}</p>
     <p class="sol-price">${esc(fromPrice(s))}<small> · upkeep ${esc(s.cost.annual)}</small></p>
-    <p class="small muted">${s.suggested ? 'Suggested: ' + esc(s.suggested) : 'Brand / model: PLACEHOLDER'}</p>
+    <p class="small muted">Generic category estimate — no brand lock-in</p>
     ${s.status === 'niche' || s.status === 'option' ? `<p class="small muted"><span class="wl-k">Use only for:</span> ${esc(s.bestFit)}</p>` : ''}
     <div class="sol-btns">
       ${buyable ? `<button type="button" class="btn ${inCart ? 'btn-outline added' : 'btn-primary'}" data-buy="${s.id}">${inCart ? 'Added to request ✓' : 'Buy / request this'}</button>` : '<span class="small muted">Comparison only, not sold for homes</span>'}
@@ -791,7 +800,7 @@ async function renderSolutions() {
     <h2 class="section-title">Full catalog</h2>
     ${cats.map(c => `<h3 class="cat-h">${esc(c)}</h3><div class="sol-grid2">${live.filter(s => s.category === c).map(s => solCardHTML(s)).join('')}</div>`).join('')}
     ${dropped.length ? `<details class="card dropped"><summary>Products we don't sell, and why</summary><ul class="small">${dropped.map(d => `<li><b>${esc(d.item)}:</b> ${esc(d.why)}</li>`).join('')}</ul></details>` : ''}
-    <p class="small muted">${esc(CATALOG.meta.costNote)} Full details: SOLUTIONS.md.</p>
+    <p class="small muted">Installed price ranges are typical Pennsylvania estimates before a site visit. Final pricing depends on plumbing access, sizing, and lab results.</p>
     <div class="order-bar" data-f="obar" hidden><span data-f="ocount"></span><a href="#/order" class="btn btn-primary">Request order →</a></div>
   </section>`;
   const paintBar = () => { const n = getCart().length; const b = app.querySelector('[data-f="obar"]'); b.hidden = !n; app.querySelector('[data-f="ocount"]').textContent = `${n} item${n === 1 ? '' : 's'} selected`; };
@@ -814,7 +823,7 @@ async function renderOrder() {
     <h1>Request your order</h1>
     <p class="muted">No payment today. We'll confirm sizing, compatibility and your exact price before anything is installed.</p>
     <div class="card"><h2>Your request</h2><ul class="order-list">${cart.map(id => { const s = solById(id); return `<li><span><strong>${esc(s.name)}</strong><small>${esc(fromPrice(s))}</small></span><button type="button" class="linkish" data-rm="${id}">Remove</button></li>`; }).join('')}</ul>
-      <p class="small muted">Estimates are national ranges. Your quote depends on your water test, plumbing and install site. Brand / model: PLACEHOLDER.</p></div>
+      <p class="small muted">Estimates are national ranges. Your quote depends on your water test, plumbing and install site. Generic category estimate — no brand lock-in.</p></div>
     <form class="card leadform" id="order-form">
       <h2>Your details</h2>
       <label>Name<input name="name" required value="${esc(c.name || '')}"></label>
@@ -973,22 +982,23 @@ function route() {
   const h = location.hash || '#/';
   const [path, qs] = h.slice(1).split('?');
   const params = new URLSearchParams(qs || '');
-  if (path === '/home') return renderHome(sessionStorage.getItem('scrollTo') && (sessionStorage.removeItem('scrollTo'), 'contact'));
-  if (path === '/result' && params.get('address')) return renderResult(params.get('address'), params.get('source'));
-  if (path === '/upload') return renderUpload();
+  if (path === '/home') { setSeo('PA Water Solutions — Home', 'Check your Pennsylvania drinking water quality, EPA PFAS data, private well risks, and treatment options.'); return renderHome(sessionStorage.getItem('scrollTo') && (sessionStorage.removeItem('scrollTo'), 'contact')); }
+  if (path === '/result' && params.get('address')) { setSeo('Water Quality Report — PA Water Solutions', 'Local water quality report for ' + params.get('address') + ' including EPA PFAS, violations, and well-risk data.'); return renderResult(params.get('address'), params.get('source')); }
+  if (path === '/upload') { setSeo('Upload Water Test — PA Water Solutions', 'Upload your existing water test results for personalized PA treatment recommendations.'); return renderUpload(); }
   if (path === '/uploaded') return renderUploaded();
-  if (path === '/book') return renderBook();
-  if (path === '/solutions') return renderSolutions();
+  if (path === '/book') { setSeo('Book a Consultation — PA Water Solutions', 'Schedule a free virtual or in-home Pennsylvania water quality consultation.'); return renderBook(); }
+  if (path === '/solutions') { setSeo('Water Treatment Solutions — PA Water Solutions', 'Compare Pennsylvania water filtration, softener, and PFAS treatment systems.'); return renderSolutions(); }
+  if (path === '/guide') { setSeo('Water Quality Guide — PA Water Solutions', 'Learn about Pennsylvania drinking water contaminants, PFAS, lead, hardness, and private wells.'); return renderGuide(); }
   if (path === '/order') return renderOrder();
   if (path === '/preinstall') return renderPreinstall();
   if (path === '/preinstall-done') return renderPreinstallDone();
   if (path === '/booked') return renderBooked();
   window.scrollTo(0, 0);
-  return renderLanding();
+  setSeo('PA Water Solutions — Check Your Water', 'Free Pennsylvania drinking water report by address using EPA PFAS (UCMR 5) and county well data.'); return renderLanding();
 }
 document.addEventListener('click', e => {
   const a = e.target.closest('[data-scroll]');
-  if (a) { if (location.hash === '#/home') { e.preventDefault(); document.getElementById(a.dataset.scroll)?.scrollIntoView({ behavior: 'smooth' }); } else sessionStorage.setItem('scrollTo', a.dataset.scroll); }
+  if (a) { e.preventDefault(); const target = a.dataset.scroll; if (location.hash === '#/home') { document.getElementById(target)?.scrollIntoView({ behavior: 'smooth' }); } else { sessionStorage.setItem('scrollTo', target); location.hash = '#/home'; setTimeout(() => document.getElementById(target)?.scrollIntoView({ behavior: 'smooth' }), 80); } }
 });
 window.addEventListener('hashchange', route);
 fetch('/api/config').then(r => r.json()).then(c => { CONFIG = c; route(); });
